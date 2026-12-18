@@ -40,6 +40,16 @@ button.chip{flex:1;padding:10px 0}button.chip.sel{background:var(--ac);color:var
 .item .p{font-variant-numeric:tabular-nums;font-weight:600}
 .x{background:none;color:var(--red);padding:4px 8px;font-size:20px}
 .empty{color:var(--mut);text-align:center;padding:14px 0}
+.guide{position:absolute;inset:15% 10%;border:2px dashed rgba(255,255,255,.75);border-radius:10px;pointer-events:none}
+body{padding-bottom:calc(130px + env(safe-area-inset-bottom))}
+.drawer{position:fixed;left:0;right:0;bottom:0;max-width:560px;margin:auto;background:var(--card);border:1px solid var(--bd);border-radius:18px 18px 0 0;box-shadow:0 -4px 20px rgba(0,0,0,.2);z-index:5;padding-bottom:env(safe-area-inset-bottom)}
+.dh{padding:14px 16px 12px;cursor:pointer;display:flex;align-items:center;gap:10px;position:relative}
+.dh::before{content:"";position:absolute;top:5px;left:50%;width:40px;height:4px;margin-left:-20px;border-radius:2px;background:var(--bd)}
+.dh .last{flex:1;font-size:14px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dh b{font-variant-numeric:tabular-nums}
+.dl,.dc{display:none;padding:0 16px}
+.drawer.open .dl{display:block;overflow-y:auto;max-height:50vh;overscroll-behavior:contain}
+.drawer.open .dc{display:block;padding-bottom:12px}
 </style>
 </head>
 <body>
@@ -48,16 +58,14 @@ button.chip{flex:1;padding:10px 0}button.chip.sel{background:var(--ac);color:var
 <div class="limrow"><span id="limtxt"></span><button class="sec" id="limbtn">Limiti değiştir</button></div>
 <div class="card">
 <h2>Etiketi göster</h2>
-<div class="cam"><video id="vid" playsinline muted></video><span id="camTxt">Kamera kapalı</span></div>
+<div class="cam"><video id="vid" playsinline muted></video><span id="camTxt">Kamera kapalı</span><div class="guide"></div></div>
 <div class="row"><button class="sec" id="camBtn" style="flex:1">📷 Kamerayı aç</button><button class="sec" id="mic" style="flex:1">🎤 Sesi aç</button></div>
-<div class="row" id="chips"></div>
 <button class="big" id="pick">✅ Bu ürünü seçtim</button>
 <input type="file" id="file" accept="image/*" capture="environment" hidden>
 <div class="heard" id="heard"></div><div class="msg" id="msg"></div>
-<p class="hint">Kamerayı etikete tut, <b>“bu ürün”</b>, <b>“1 adet”</b> veya <b>“5 adet”</b> de. Yanlış okunan satıra dokunarak düzeltebilirsin. <b>“Sonuncuyu sil”</b> ile geri al.</p>
+<p class="hint">Kamerayı etikete tut, <b>“bu ürün”</b> de (1 adet eklenir). Çoklu alım için <b>“bu ürün 5 adet”</b> de. Kesikli çerçevenin içi okunur. Yanlış okunan satıra dokunarak düzeltebilirsin. <b>“Sonuncuyu sil”</b> ile geri al.</p>
 </div>
-<div class="card"><h2>Liste</h2><div id="list"></div>
-<button class="sec" id="clear" style="margin-top:10px;width:100%">Listeyi temizle</button></div>
+<div class="drawer" id="drawer"><div class="dh" id="dh"><div class="last" id="last">Liste: henüz ürün yok</div><b id="dtot"></b><span id="chev">▲</span></div><div class="dl" id="list"></div><div class="dc"><button class="sec" id="clear" style="width:100%;margin-top:10px">Listeyi temizle</button></div></div>
 
 <div class="ov" id="ov" hidden><div class="dlg" id="dlg"></div></div>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -72,7 +80,7 @@ function render(){
   items.forEach((it,i)=>{
     const d=document.createElement('div');d.className='item';
     const n=document.createElement('div');n.className='n';n.textContent=it.pending?'Okunuyor…':it.name;
-    const s=document.createElement('span');s.textContent=it.pending?it.qty+' adet':it.qty+' × '+fmt(it.price)+'  (düzeltmek için dokun)';n.appendChild(s);
+    const s=document.createElement('span');s.textContent=it.pending?it.qty+' adet':it.qty+' × '+fmt(it.price)+(it.check?'  ⚠ kuruş okunamadı, dokunup düzelt':'  (düzeltmek için dokun)');n.appendChild(s);
     if(!it.pending)n.onclick=()=>edit(it);
     const p=document.createElement('div');p.className='p';p.textContent=it.pending?'…':fmt(it.qty*it.price);
     const x=document.createElement('button');x.className='x';x.textContent='×';x.onclick=()=>{items.splice(i,1);save();render()};
@@ -81,8 +89,12 @@ function render(){
   const done=items.filter(i=>!i.pending);
   const sum=done.reduce((a,b)=>a+b.qty*b.price,0);$('tot').textContent=fmt(sum);
   $('cnt').textContent=done.reduce((a,b)=>a+b.qty,0)+' ürün';
+  const lastIt=done[done.length-1];
+  $('last').textContent=lastIt?('Son: '+lastIt.qty+'× '+lastIt.name):'Liste: henüz ürün yok';
+  $('dtot').textContent=fmt(sum);
   updateLimit(sum);
 }
+$('dh').onclick=()=>{const o=$('drawer').classList.toggle('open');$('chev').textContent=o?'▼':'▲'};
 function edit(it){
   const nm=prompt('Ürün adı:',it.name);if(nm===null)return;
   const pr=prompt('Birim fiyat (₺):',String(it.price).replace('.',','));if(pr===null)return;
@@ -90,9 +102,6 @@ function edit(it){
   const p=parseFloat(pr.replace(',','.')),qq=parseInt(q);
   if(nm.trim())it.name=nm.trim();if(p>=0)it.price=p;if(qq>0)it.qty=qq;save();render();
 }
-function setQty(q){qty=q;[...$('chips').children].forEach(c=>c.classList.toggle('sel',+c.dataset.q===q))}
-[1,2,3,5,10].forEach(q=>{const b=document.createElement('button');b.className='chip sec';b.textContent=q;b.dataset.q=q;b.onclick=()=>setQty(q);$('chips').appendChild(b)});
-setQty(1);
 
 $('camBtn').onclick=async()=>{
   try{
@@ -105,16 +114,17 @@ async function getWorker(){
   if(!worker)worker=Tesseract.createWorker('tur');
   return worker;
 }
-function toCanvas(src,w,h){
-  const k=Math.min(1,1600/Math.max(w,h)),c=document.createElement('canvas');
-  c.width=Math.round(w*k);c.height=Math.round(h*k);
-  const x=c.getContext('2d');x.filter='grayscale(1) contrast(1.4)';x.drawImage(src,0,0,c.width,c.height);return c;
+function toCanvas(src,w,h,crop){
+  const sx=crop?w*0.1:0,sy=crop?h*0.15:0,sw=crop?w*0.8:w,sh=crop?h*0.7:h;
+  const k=Math.min(1.5,1600/Math.max(sw,sh)),c=document.createElement('canvas');
+  c.width=Math.round(sw*k);c.height=Math.round(sh*k);
+  const x=c.getContext('2d');x.filter='grayscale(1) contrast(1.4)';x.drawImage(src,sx,sy,sw,sh,0,0,c.width,c.height);return c;
 }
 function capture(q){
   q=q||qty;
   if(stream&&$('vid').videoWidth){
     const v=$('vid'),it={pending:true,qty:q};items.push(it);render();
-    analyze(it,toCanvas(v,v.videoWidth,v.videoHeight));
+    analyze(it,toCanvas(v,v.videoWidth,v.videoHeight,true));
   }else{window._q=q;$('file').click()}
 }
 $('file').onchange=async()=>{
@@ -125,25 +135,24 @@ $('file').onchange=async()=>{
 $('pick').onclick=()=>capture();
 
 function parseLabel(data){
-  const words=(data.words||[]).filter(w=>w.text&&w.confidence>30).map(w=>({t:w.text.replace(/[₺]|TL/gi,'').trim(),h:w.bbox.y1-w.bbox.y0,x0:w.bbox.x0,x1:w.bbox.x1,y0:w.bbox.y0,y1:w.bbox.y1})).filter(w=>w.t);
-  let price=null,ph=0;
+  const words=(data.words||[]).filter(w=>w.text&&w.confidence>25).map(w=>({t:w.text.replace(/₺|TL|tl/g,'').trim(),h:w.bbox.y1-w.bbox.y0,x0:w.bbox.x0,x1:w.bbox.x1,y0:w.bbox.y0,y1:w.bbox.y1})).filter(w=>w.t);
+  let price=null,ph=0,check=false;
   for(const w of words){
-    const m=w.t.match(/^(\d{1,4})[.,](\d{2})$/);
+    const m=w.t.match(/(\d{1,4})\s*[.,:]\s*(\d{2})(?!\d)/);
     if(m&&w.h>ph){price=parseFloat(m[1]+'.'+m[2]);ph=w.h}
   }
   if(price===null){
-    let best=null;
-    for(const w of words){if(/^\d{1,4}$/.test(w.t)&&(!best||w.h>best.h))best=w}
+    const best=words.filter(w=>/^\d{1,4}$/.test(w.t)).sort((a,b)=>b.h-a.h)[0];
     if(best){
-      const dec=words.find(w=>/^\d{2}$/.test(w.t)&&w!==best&&w.x0>=best.x1-10&&w.x0-best.x1<best.h*1.5&&Math.abs(w.y0-best.y0)<best.h&&w.h<best.h*0.8);
-      price=parseFloat(best.t+(dec?'.'+dec.t:''));
+      const dec=words.find(w=>/^\d{2}$/.test(w.t)&&w!==best&&w.x0>=best.x1-best.h*0.3&&w.x0-best.x1<best.h*2&&w.y0>=best.y0-best.h*0.5&&w.y0<best.y0+best.h&&w.h<=best.h);
+      if(dec)price=parseFloat(best.t+'.'+dec.t);else{price=parseFloat(best.t);check=true}
     }
   }
   const lines=(data.lines||[]).map(l=>({t:l.text.trim().replace(/\s+/g,' '),h:l.bbox.y1-l.bbox.y0,y:l.bbox.y0,c:l.confidence}))
     .filter(l=>{const L=(l.t.match(/\p{L}/gu)||[]).length;return L>=4&&L/l.t.length>0.6&&l.c>40});
   lines.sort((a,b)=>b.h-a.h);
   const name=lines.slice(0,2).sort((a,b)=>a.y-b.y).map(l=>l.t).join(' ').slice(0,60);
-  return {name,price};
+  return {name,price,check};
 }
 function analyze(it,canvas){
   chain=chain.then(async()=>{
@@ -158,7 +167,7 @@ function analyze(it,canvas){
         const v=p?parseFloat(p.replace(',','.')):NaN;
         if(!(v>=0)){items.splice(items.indexOf(it),1);$('msg').textContent='Eklenmedi. Etiketi daha yakından ve düz tutup tekrar dene.';save();render();return}
         it.price=v;
-      }else it.price=r.price;
+      }else{it.price=r.price;it.check=r.check}
       delete it.pending;
     }catch(e){
       items.splice(items.indexOf(it),1);$('msg').textContent='Okuma başarısız. İnternet bağlantısı gerekebilir (ilk kullanımda dil verisi iner).';
@@ -178,7 +187,7 @@ function handle(text){
   const t=text.toLowerCase();$('heard').textContent='Duyulan: “'+text+'”';
   if(dlgOpen){if(warnYes){if(/evet|devam/.test(t))warnYes();else if(/hayır|hayir|çıkar|vazgeç/.test(t))warnNo()}return}
   if(/sonuncuyu sil|son ürünü sil/.test(t)){items.pop();save();render();return}
-  if(/bu ürün|seçtim|adet|tane/.test(t)){const q=parseQty(t);setQty(q);capture(q)}
+  if(/bu ürün|seçtim|adet|tane/.test(t)){capture(parseQty(t))}
 }
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let rec=null,on=false;
