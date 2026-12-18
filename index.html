@@ -80,7 +80,7 @@ function render(){
   items.forEach((it,i)=>{
     const d=document.createElement('div');d.className='item';
     const n=document.createElement('div');n.className='n';n.textContent=it.pending?'Okunuyor…':it.name;
-    const s=document.createElement('span');s.textContent=it.pending?it.qty+' adet':it.qty+' × '+fmt(it.price)+(it.check?'  ⚠ kuruş okunamadı, dokunup düzelt':'  (düzeltmek için dokun)');n.appendChild(s);
+    const s=document.createElement('span');s.textContent=it.pending?it.qty+' adet':it.qty+' × '+fmt(it.price)+(it.src?'  · okunan: '+it.src:'')+'  (düzeltmek için dokun)';n.appendChild(s);
     if(!it.pending)n.onclick=()=>edit(it);
     const p=document.createElement('div');p.className='p';p.textContent=it.pending?'…':fmt(it.qty*it.price);
     const x=document.createElement('button');x.className='x';x.textContent='×';x.onclick=()=>{items.splice(i,1);save();render()};
@@ -143,25 +143,30 @@ $('pick').onclick=()=>{
   try{r.start()}catch(e){$('msg').textContent='Mikrofon başlatılamadı.'}
 };
 
-function parseLabel(data){
-  const words=(data.words||[]).filter(w=>w.text&&w.confidence>25).map(w=>({t:w.text.replace(/₺|TL|tl/g,'').trim(),h:w.bbox.y1-w.bbox.y0,x0:w.bbox.x0,x1:w.bbox.x1,y0:w.bbox.y0,y1:w.bbox.y1})).filter(w=>w.t);
-  let price=null,ph=0,check=false;
+function parseLabel(data,W,H){
+  W=W||1000;H=H||750;
+  const cx=W/2,cy=H/2,diag=Math.hypot(W,H),m=Math.max(4,W*0.015);
+  const score=(h,x0,y0,x1,y1)=>h*Math.max(0.05,1-1.4*Math.hypot((x0+x1)/2-cx,(y0+y1)/2-cy)/diag);
+  const cut=(x0,y0,x1,y1)=>x0<m||y0<m||x1>W-m||y1>H-m;
+  const words=(data.words||[]).filter(w=>w.text&&w.confidence>25).map(w=>({t:w.text.replace(/₺|TL|tl/g,'').trim(),h:w.bbox.y1-w.bbox.y0,x0:w.bbox.x0,x1:w.bbox.x1,y0:w.bbox.y0,y1:w.bbox.y1})).filter(w=>w.t&&!cut(w.x0,w.y0,w.x1,w.y1));
+  words.forEach(w=>w.sc=score(w.h,w.x0,w.y0,w.x1,w.y1));
+  let price=null,ps=0,check=false,src='',kind='';
   for(const w of words){
-    const m=w.t.match(/(\d{1,4})\s*[.,:]\s*(\d{2})(?!\d)/);
-    if(m&&w.h>ph){price=parseFloat(m[1]+'.'+m[2]);ph=w.h}
+    const m2=w.t.match(/(\d{1,4})\s*[.,:]\s*(\d{2})(?!\d)/);
+    if(m2&&w.sc>ps){price=parseFloat(m2[1]+'.'+m2[2]);ps=w.sc;src=w.t;kind='decimal'}
   }
   if(price===null){
-    const best=words.filter(w=>/^\d{1,4}$/.test(w.t)).sort((a,b)=>b.h-a.h)[0];
+    const best=words.filter(w=>/^\d{1,4}$/.test(w.t)).sort((a,b)=>b.sc-a.sc)[0];
     if(best){
       const dec=words.find(w=>/^\d{2}$/.test(w.t)&&w!==best&&w.x0>=best.x1-best.h*0.3&&w.x0-best.x1<best.h*2&&w.y0>=best.y0-best.h*0.5&&w.y0<best.y0+best.h&&w.h<=best.h);
-      if(dec)price=parseFloat(best.t+'.'+dec.t);else{price=parseFloat(best.t);check=true}
+      if(dec){price=parseFloat(best.t+'.'+dec.t);src=best.t+' + '+dec.t;kind='pair'}else{price=parseFloat(best.t);check=true;src=best.t;kind='int'}
     }
   }
-  const lines=(data.lines||[]).map(l=>({t:l.text.trim().replace(/\s+/g,' '),h:l.bbox.y1-l.bbox.y0,y:l.bbox.y0,c:l.confidence}))
-    .filter(l=>{const L=(l.t.match(/\p{L}/gu)||[]).length;return L>=4&&L/l.t.length>0.6&&l.c>40});
-  lines.sort((a,b)=>b.h-a.h);
+  const lines=(data.lines||[]).map(l=>({t:l.text.trim().replace(/\s+/g,' '),h:l.bbox.y1-l.bbox.y0,y:l.bbox.y0,c:l.confidence,sc:score(l.bbox.y1-l.bbox.y0,l.bbox.x0,l.bbox.y0,l.bbox.x1,l.bbox.y1),cut:cut(l.bbox.x0,l.bbox.y0,l.bbox.x1,l.bbox.y1)}))
+    .filter(l=>{const L=(l.t.match(/\p{L}/gu)||[]).length;return !l.cut&&L>=4&&L/l.t.length>0.6&&l.c>40});
+  lines.sort((a,b)=>b.sc-a.sc);
   const name=lines.slice(0,2).sort((a,b)=>a.y-b.y).map(l=>l.t).join(' ').slice(0,60);
-  return {name,price,check};
+  return {name,price,check,src,kind};
 }
 function analyze(it,canvas){
   chain=chain.then(async()=>{
@@ -169,14 +174,17 @@ function analyze(it,canvas){
       $('msg').textContent='';
       const w=await getWorker();
       const {data}=await w.recognize(canvas);
-      const r=parseLabel(data);
+      const r=parseLabel(data,canvas.width,canvas.height);
       it.name=r.name||'Ürün';
-      if(r.price===null||!(r.price>=0)){
-        const p=prompt('Fiyatı okuyamadım. Birim fiyatı yaz (₺):','');
+      let price=r.price;
+      if(price===null||!(price>=0)||r.kind==='int'||price>1500){
+        let guess=(price>=0&&price!==null)?(r.kind==='int'&&price>=1000?price/100:price):'';
+        const p=prompt('Fiyattan emin değilim'+(r.src?' (okunan: '+r.src+')':'')+'. Birim fiyatı kontrol et (₺):',String(guess).replace('.',','));
         const v=p?parseFloat(p.replace(',','.')):NaN;
-        if(!(v>=0)){items.splice(items.indexOf(it),1);$('msg').textContent='Eklenmedi. Etiketi daha yakından ve düz tutup tekrar dene.';save();render();return}
-        it.price=v;
-      }else{it.price=r.price;it.check=r.check}
+        if(!(v>=0)){items.splice(items.indexOf(it),1);$('msg').textContent='Eklenmedi. Etiketi çerçevenin içinde, daha yakından ve düz tutup tekrar dene.';save();render();return}
+        price=v;
+      }
+      it.price=price;it.src=r.src;
       delete it.pending;
     }catch(e){
       items.splice(items.indexOf(it),1);$('msg').textContent='Okuma başarısız. İnternet bağlantısı gerekebilir (ilk kullanımda dil verisi iner).';
@@ -192,11 +200,17 @@ function parseQty(t){
   m=t.match(/(bir|iki|üç|dört|beş|altı|yedi|sekiz|dokuz|on|yirmi)\s*(adet|tane)/);if(m)return words[m[1]];
   return 1;
 }
+let cool=0,lastT='',lastAt=0;
 function handle(text){
   const t=text.toLowerCase();$('heard').textContent='Duyulan: “'+text+'”';
   if(dlgOpen){if(warnYes){if(/evet|devam/.test(t))warnYes();else if(/hayır|hayir|çıkar|vazgeç/.test(t))warnNo()}return}
   if(/sonuncuyu sil|son ürünü sil/.test(t)){items.pop();save();render();return}
-  if(/bu ürün|seçtim|adet|tane/.test(t)){capture(parseQty(t))}
+  if(/bu\s*[uü]r[uü]n/.test(t)){
+    const now=Date.now();
+    if(now<cool||items.some(i=>i.pending)||(t===lastT&&now-lastAt<8000))return;
+    lastT=t;lastAt=now;cool=now+4000;
+    capture(parseQty(t));
+  }
 }
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let rec=null,on=false;
