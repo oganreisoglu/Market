@@ -60,7 +60,7 @@ body{padding-bottom:calc(130px + env(safe-area-inset-bottom))}
 <h2>Etiketi göster</h2>
 <div class="cam"><video id="vid" playsinline muted></video><span id="camTxt">Kamera kapalı</span><div class="guide"></div></div>
 <div class="row"><button class="sec" id="camBtn" style="flex:1">📷 Kamerayı aç</button><button class="sec" id="mic" style="flex:1">🎤 Sesi aç</button></div>
-<button class="big" id="pick">✅ Bu ürünü seçtim</button>
+<div class="row"><button class="sec" id="pick" style="padding:8px 14px;font-size:14px">🎤 Tek komut</button></div>
 <input type="file" id="file" accept="image/*" capture="environment" hidden>
 <div class="heard" id="heard"></div><div class="msg" id="msg"></div>
 <p class="hint">Kamerayı etikete tut, <b>“bu ürün”</b> de (1 adet eklenir). Çoklu alım için <b>“bu ürün 5 adet”</b> de. Kesikli çerçevenin içi okunur. Yanlış okunan satıra dokunarak düzeltebilirsin. <b>“Sonuncuyu sil”</b> ile geri al.</p>
@@ -132,7 +132,16 @@ $('file').onchange=async()=>{
   const bmp=await createImageBitmap(f),it={pending:true,qty:window._q||qty};items.push(it);render();
   analyze(it,toCanvas(bmp,bmp.width,bmp.height));
 };
-$('pick').onclick=()=>capture();
+$('pick').onclick=()=>{
+  if(!SR){$('msg').textContent='Bu tarayıcıda sesli komut yok.';return}
+  if(on&&rec){mainPaused=true;try{rec.stop()}catch(e){}}
+  const r=new SR();r.lang='tr-TR';r.continuous=false;r.interimResults=false;
+  $('heard').textContent='Dinliyorum… (örn. “bu ürün 5 adet”)';
+  r.onresult=e=>handle(e.results[0][0].transcript);
+  r.onerror=()=>{$('heard').textContent='Duyamadım, tekrar dene.'};
+  r.onend=()=>{if(mainPaused){mainPaused=false;if(on&&rec){try{rec.start()}catch(e){}}}};
+  try{r.start()}catch(e){$('msg').textContent='Mikrofon başlatılamadı.'}
+};
 
 function parseLabel(data){
   const words=(data.words||[]).filter(w=>w.text&&w.confidence>25).map(w=>({t:w.text.replace(/₺|TL|tl/g,'').trim(),h:w.bbox.y1-w.bbox.y0,x0:w.bbox.x0,x1:w.bbox.x1,y0:w.bbox.y0,y1:w.bbox.y1})).filter(w=>w.t);
