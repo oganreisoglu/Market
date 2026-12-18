@@ -175,9 +175,20 @@ function analyze(it,canvas){
       const w=await getWorker();
       const {data}=await w.recognize(canvas);
       const r=parseLabel(data,canvas.width,canvas.height);
+      let dr=null;
+      try{
+        await w.setParameters({tessedit_char_whitelist:'0123456789.,',tessedit_pageseg_mode:'11'});
+        const d2=await w.recognize(canvas);dr=parseLabel(d2.data,canvas.width,canvas.height);
+      }catch(e){}
+      try{await w.setParameters({tessedit_char_whitelist:'',tessedit_pageseg_mode:'3'})}catch(e){}
+      const good=x=>x&&(x.kind==='decimal'||x.kind==='pair');
+      if(good(dr)){
+        if(!good(r)){r.price=dr.price;r.src=dr.src;r.kind=dr.kind;r.check=false}
+        else if(Math.abs(dr.price-r.price)>0.001){r.kind='conflict';r.src=r.src+' / '+dr.src}
+      }
       it.name=r.name||'Ürün';
       let price=r.price;
-      if(price===null||!(price>=0)||r.kind==='int'||price>1500){
+      if(price===null||!(price>=0)||r.kind==='int'||r.kind==='conflict'||price>1500){
         let guess=(price>=0&&price!==null)?(r.kind==='int'&&price>=1000?price/100:price):'';
         const p=prompt('Fiyattan emin değilim'+(r.src?' (okunan: '+r.src+')':'')+'. Birim fiyatı kontrol et (₺):',String(guess).replace('.',','));
         const v=p?parseFloat(p.replace(',','.')):NaN;
